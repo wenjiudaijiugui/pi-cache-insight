@@ -1,6 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
-import { addToTotals, computeCacheHitPercent, emptyTotals, isIdleExpired } from "./cache-math.js";
+import { addToTotals, cacheTtlMsForApi, computeCacheHitPercent, emptyTotals, isIdleExpired } from "./cache-math.js";
 import type { AssistantUsageMetric, CacheSessionMetrics } from "./types.js";
 
 function isAssistantMessageEntry(entry: SessionEntry): entry is Extract<SessionEntry, { type: "message" }> & {
@@ -47,9 +47,9 @@ function readUsage(message: AssistantMessage): ReadUsage | undefined {
 
 type SessionReader = Pick<SessionManager, "getEntries" | "getBranch">;
 
-/** Minimal model-cost lookup for cache-miss pricing (pi's cache-stats.js math). */
+/** Minimal model lookup for cache-miss pricing and cache-TTL selection (pi's cache-stats.js math). */
 type ModelLookup = {
-  find(provider: string, modelId: string): { cost?: { cacheRead?: number } } | undefined;
+  find(provider: string, modelId: string): { api?: string; cost?: { cacheRead?: number } } | undefined;
 };
 
 /** Same TTL and noise floor as pi's built-in cache diagnostics (cache-stats.js). */
@@ -106,6 +106,8 @@ export function collectCacheSessionMetrics(
     const modelKey = `${entry.message.provider}/${entry.message.model}`;
     const promptTokens = usage.input + usage.cacheRead + usage.cacheWrite;
     const idleMs = prevAssistant ? Math.max(0, entryTime - prevAssistant.timestamp) : undefined;
+    const idleExpired =
+      idleMs !== undefined && isIdleExpired(idleMs, cacheTtlMsForApi(models?.find(entry.message.provider, entry.message.model)?.api));
     const modelChanged = prevAssistant ? prevAssistant.modelKey !== modelKey : undefined;
     const afterCompact = sawCompactionSincePrev || undefined;
     const thinkingChanged = sawThinkingChangeSincePrev || undefined;
@@ -124,13 +126,28 @@ export function collectCacheSessionMetrics(
         : MISS_RATIO_MAX;
     const significantMiss = missedTokens > NOISE_FLOOR_TOKENS ? missedTokens : 0;
     const prefixBroken = prevPrompt > 0 && missRatio > missThreshold;
-    // The "context rebuilt" tag: prefix broken with no recorded cause.
+    // A prompt that shinks by more than 5% and at least the noise floor cannot
+    // be explained by appending or by idle expiry — the context was rebuilt
+    // differently (restart replay, restored session, changed tool set).
+    const promptShrunk =
+      prevPrompt > 0 &&
+      promptTokens < prevPrompt * 0.95 &&
+      prevPrompt - promptTokens > NOISE_FLOOR_TOKENS
+        ? true
+        : undefined;
+    // The "context rebuilt" tag: prefix broken with no recorded cause. Unlike
+    // before, an expired idle gap no longer suppresses it. Idle expiry clears
+    // the whole cache block, so it explains a miss only when nothing was hit:
+    // a prompt that shrank, or a significant partial cache hit (the prefix
+    // matched up to a fork point and diverged after it), is decisive evidence
+    // of a rebuild even while the idle clock also ran out — the tags
+    // co-occur.
     // (afterCompact is not needed here: compacted turns compute missedTokens
     // as 0 above, so they can never be prefixBroken.)
     const contextInvalidated = prefixBroken &&
       !modelChanged &&
-      !isIdleExpired(idleMs) &&
-      !thinkingChanged
+      !thinkingChanged &&
+      (promptShrunk || usage.cacheRead > NOISE_FLOOR_TOKENS || !idleExpired)
       ? true
       : undefined;
 
@@ -159,8 +176,10 @@ export function collectCacheSessionMetrics(
       isOnActiveBranch: activeBranchIds.has(entry.id),
       modelChanged,
       idleMs,
+      idleExpired: idleExpired || undefined,
       afterCompact,
       thinkingChanged,
+      promptShrunk,
       contextInvalidated,
       missFlagged: prefixBroken,
       ...(prevAssistant ? { missRatio } : {}),

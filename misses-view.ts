@@ -1,6 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { AssistantUsageMetric } from "./types.js";
-import { isIdleExpired } from "./cache-math.js";
 import { formatPercent, hitRateColor } from "./format-utils.js";
 
 /** Below this leverage (cached tokens per fresh token) cache economics are poor. */
@@ -21,16 +20,22 @@ function formatMoney(usd: number): string {
 
 /**
  * Human-readable reasons a turn's cache prefix was broken. All signals are
- * computed in session-data; this only renders them. Appending fresh
- * information (searches, file reads) is normal behavior and never listed.
+ * computed in session-data; this only renders them. Tags intentionally
+ * co-occur: a restart, for example, creates both a long idle gap and a
+ * rebuilt prefix, and hiding the stronger signal behind the weaker one is
+ * exactly how a restart miss gets mislabeled as pure cache expiry.
+ * Ordering runs from recorded causes to evidence to conclusion.
  */
-function reasonTags(m: AssistantUsageMetric): string[] {
+export function reasonTags(m: AssistantUsageMetric): string[] {
   const tags: string[] = [];
   if (m.modelChanged) tags.push("model switch");
   if (m.thinkingChanged) tags.push("thinking change");
-  if (isIdleExpired(m.idleMs)) tags.push(`idle ${formatIdle(m.idleMs!)}`);
   if (m.afterCompact) tags.push("after compact");
+  if (m.promptShrunk) tags.push("prefix shrank");
   if (m.contextInvalidated) tags.push("context rebuilt");
+  // Precomputed in session-data against the TTL applicable to this model's
+  // API protocol; the tag is rendered only when that verdict says expired.
+  if (m.idleExpired === true) tags.push(`idle ${formatIdle(m.idleMs!)}`);
   return tags;
 }
 

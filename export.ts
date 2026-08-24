@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
+import { reasonTags } from "./misses-view.js";
 import type { AssistantUsageMetric, CacheSessionMetrics } from "./types.js";
 import { summarizeHitPercent } from "./format-utils.js";
 
@@ -131,7 +132,9 @@ function messageRows(metrics: CacheSessionMetrics): CsvRow[] {
     cache_write_tokens: metric.cacheWrite,
     total_tokens: metric.totalTokens,
     cache_hit_percent: metric.cacheHitPercent,
-    notes: "Matches a per-message row in the stats view",
+    notes: metric.missFlagged
+      ? `cause: ${reasonTags(metric).join("; ") || "unexplained"}`
+      : "Matches a per-message row in the stats view",
   }));
 }
 

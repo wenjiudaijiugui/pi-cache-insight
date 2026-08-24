@@ -1,6 +1,6 @@
 {
   "name": "pi-cache-insight",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Cache-prefix break analysis for pi: session summary, turn-distribution chart, and a miss-analysis view that detects when the cacheable prefix (system prompt + tools + messages) was rewritten — with per-miss cost, cache leverage, and context occupancy.",
   "type": "module",
   "keywords": [

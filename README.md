@@ -22,8 +22,14 @@ This extension detects exactly that signal and nothing else.
   - **Miss analysis** — every turn where the cacheable prefix was broken,
     judged by the miss ratio against the cached prefix length
     (`10% × √(100k / prefix)` threshold, clamped 2–30%), with the likely cause
-    (model switch / thinking change / idle gap / context rebuilt), the
-    estimated extra cost of each miss, session waste total, and cache leverage
+    (model switch / thinking change / after compact / prefix shrank /
+    context rebuilt / idle gap; tags co-occur — a restart creates both an
+    idle gap and a rebuilt prefix, and the stronger signal is never hidden),
+    the estimated extra cost of each miss, session waste total, and cache
+    leverage. Idle expiry uses the TTL applicable to the model's protocol
+    (5 min explicit for `anthropic-messages`, 10 min heuristic for implicit
+    prefix caches); `/cache export` writes the cause tags into each row's
+    notes column
 - `/cache export` — writes the same stats as CSV to the OS temp dir (never
   litters your project)
 

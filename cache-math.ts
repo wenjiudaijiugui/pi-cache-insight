@@ -1,14 +1,24 @@
 import type { AssistantUsageMetric, CacheUsageTotals } from "./types.js";
 
 /**
- * Prompt-cache TTL: idle gaps longer than this are worth mentioning as the
- * likely cause of a miss. Anthropic's default cache TTL is 5 minutes.
+ * Prompt-cache TTL. Anthropic's explicit cache has a documented 5-minute
+ * default; OpenAI-style implicit prefix caches (openai-completions /
+ * openai-responses and their many compatible providers) evict on the order
+ * of 5-10+ minutes with no committed bound, so applying the 5-minute
+ * constant to them both mislabels healthy idle gaps as cache expiry and
+ * hides real causes behind a wrong tag.
  */
 export const CACHE_TTL_MS = 5 * 60 * 1000;
+export const IMPLICIT_CACHE_TTL_MS = 10 * 60 * 1000;
 
-/** True when the gap to the previous turn exceeds the cache TTL. */
-export function isIdleExpired(idleMs: number | undefined): boolean {
-  return idleMs !== undefined && idleMs > CACHE_TTL_MS;
+/** TTL that applies to a model's API protocol. */
+export function cacheTtlMsForApi(api: string | undefined): number {
+  return api === "anthropic-messages" ? CACHE_TTL_MS : IMPLICIT_CACHE_TTL_MS;
+}
+
+/** True when the gap to the previous turn exceeds the applicable cache TTL. */
+export function isIdleExpired(idleMs: number | undefined, ttlMs: number = CACHE_TTL_MS): boolean {
+  return idleMs !== undefined && idleMs > ttlMs;
 }
 
 /**
